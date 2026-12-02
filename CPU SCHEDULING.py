@@ -812,19 +812,16 @@ class CPUSchedulingApp:
 
         self.write_output("\n".join(result))
 
-
 # =====================================================
 # PROGRAM ENTRY POINT
 # =====================================================
 
 if __name__ == "__main__":
-    # Ask Windows to render the application at the display's native DPI.
-    # This helps prevent blurry or pixelated Tkinter text and widgets.
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # Per-monitor DPI aware
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         try:
-            ctypes.windll.user32.SetProcessDPIAware()  # Fallback for older Windows
+            ctypes.windll.user32.SetProcessDPIAware()
         except Exception:
             pass
 
