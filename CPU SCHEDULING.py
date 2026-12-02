@@ -1,16 +1,15 @@
 from dataclasses import dataclass
 from collections import deque
-
-# ==========================================
-# DATA STRUCTURES
-# ==========================================
+import tkinter as tk
+from tkinter import ttk, messagebox
+import ctypes
 
 @dataclass
 class Process:
     pid: str
     arrival: int
     burst: int
-    order: int
+    order: int = 0
 
 @dataclass
 class Segment:
@@ -19,732 +18,751 @@ class Segment:
     end: int
     remaining: int = None
 
-# ==========================================
-# USER INPUT
-# ==========================================
-
-def get_processes():
-    while True:
-        try:
-            count = int(input("\nEnter Number of Processes: "))
-            if count > 0:
-                break
-            print("Number of processes must be at least 1.")
-        except ValueError:
-            print("Please enter a valid number.")
-
-    processes = []
-    used_ids = set()
-
-    for i in range(count):
-        print(f"\nProcess {i + 1}")
-
-        while True:
-            pid = input(
-                f"Process ID (default P{i + 1}): "
-            ).strip()
-
-            if not pid:
-                pid = f"P{i + 1}"
-
-            if pid not in used_ids:
-                used_ids.add(pid)
-                break
-
-            print("Process ID already exists.")
-
-        while True:
-            try:
-                arrival = int(input("Arrival Time: "))
-                if arrival >= 0:
-                    break
-                print("Arrival time cannot be negative.")
-            except ValueError:
-                print("Enter a valid number.")
-
-        while True:
-            try:
-                burst = int(input("Burst Time: "))
-                if burst > 0:
-                    break
-                print("Burst time must be greater than zero.")
-            except ValueError:
-                print("Enter a valid number.")
-
-        processes.append(
-            Process(pid, arrival, burst, i)
-        )
-
-    return processes
-
-def get_time_quantum():
-    while True:
-        try:
-            quantum = int(input("\nTime Quantum: "))
-            if quantum > 0:
-                return quantum
-            print("Time quantum must be greater than zero.")
-        except ValueError:
-            print("Enter a valid number.")
-
-# ==========================================
-# METRICS
-# ==========================================
-
-def new_metrics(processes):
-    return {
-        p.pid: {
-            "CT": 0,
-            "TAT": 0,
-            "WT": 0,
-            "RT": 0,
-            "first_start": None
-        }
-        for p in processes
-    }
-
-def finish_metrics(processes, metrics):
-
+def build_metrics(processes, completion, first_start):
+    """Calculate CT, TAT, WT, and RT for every process."""
+    metrics = {}
     for p in processes:
-        row = metrics[p.pid]
-
-        row["TAT"] = row["CT"] - p.arrival
-        row["WT"] = row["TAT"] - p.burst
-        row["RT"] = row["first_start"] - p.arrival
-
+        ct = completion[p.pid]
+        tat = ct - p.arrival
+        wt = tat - p.burst
+        rt = first_start[p.pid] - p.arrival
+        metrics[p.pid] = {
+            "CT": ct,
+            "TAT": tat,
+            "WT": wt,
+            "RT": rt,
+        }
     return metrics
 
-def add_segment(timeline, pid, start, end):
-
+def add_segment(timeline, pid, start, end, remaining=None):
+    """Append a segment, combining adjacent same-process segments when appropriate."""
     if end <= start:
         return
-
-    if (
-        timeline
-        and timeline[-1].pid == pid
-        and timeline[-1].end == start
-        and timeline[-1].remaining is None
-    ):
+    if (timeline and timeline[-1].pid == pid
+            and timeline[-1].end == start
+            and remaining is None
+            and timeline[-1].remaining is None):
         timeline[-1].end = end
-
     else:
-        timeline.append(
-            Segment(pid, start, end)
-        )
-
-# ==========================================
-# 1. FIRST COME FIRST SERVED (FCFS)
-# ==========================================
+        timeline.append(Segment(pid, start, end, remaining))
 
 def simulate_fcfs(processes):
-
-    metrics = new_metrics(processes)
-    timeline = []
+    ordered = sorted(processes, key=lambda p: (p.arrival, p.order))
     time = 0
-
-    ordered = sorted(
-        processes,
-        key=lambda p: (p.arrival, p.order)
-    )
+    completion = {}
+    first_start = {}
+    timeline = []
 
     for p in ordered:
-
         if time < p.arrival:
-            add_segment(
-                timeline, "IDLE", time, p.arrival
-            )
+            add_segment(timeline, "IDLE", time, p.arrival)
             time = p.arrival
 
+        first_start[p.pid] = time
         start = time
-
-        metrics[p.pid]["first_start"] = start
-
         time += p.burst
+        completion[p.pid] = time
+        add_segment(timeline, p.pid, start, time)
 
-        metrics[p.pid]["CT"] = time
-
-        add_segment(
-            timeline, p.pid, start, time
-        )
-
-    return finish_metrics(processes, metrics), timeline
-
-# ==========================================
-# 2. SHORTEST JOB FIRST (SJF)
-# NON-PREEMPTIVE
-# ==========================================
+    return build_metrics(processes, completion, first_start), timeline
 
 def simulate_sjf(processes):
-
-    metrics = new_metrics(processes)
-    timeline = []
-
-    completed = set()
     time = 0
-    n = len(processes)
+    completed = set()
+    completion = {}
+    first_start = {}
+    timeline = []
+    total = len(processes)
 
-    while len(completed) < n:
-
-        ready = [
+    while len(completed) < total:
+        available = [
             p for p in processes
-            if p.pid not in completed
-            and p.arrival <= time
+            if p.pid not in completed and p.arrival <= time
         ]
 
-        if not ready:
-
+        if not available:
             next_arrival = min(
-                p.arrival
-                for p in processes
-                if p.pid not in completed
+                p.arrival for p in processes if p.pid not in completed
             )
-
-            add_segment(
-                timeline, "IDLE", time, next_arrival
-            )
-
+            add_segment(timeline, "IDLE", time, next_arrival)
             time = next_arrival
             continue
 
-        p = min(
-            ready,
-            key=lambda x: (
-                x.burst,
-                x.arrival,
-                x.order
-            )
-        )
-
+        p = min(available, key=lambda x: (x.burst, x.arrival, x.order))
+        first_start[p.pid] = time
         start = time
-
-        metrics[p.pid]["first_start"] = start
-
         time += p.burst
-
-        metrics[p.pid]["CT"] = time
-
+        completion[p.pid] = time
         completed.add(p.pid)
+        add_segment(timeline, p.pid, start, time)
 
-        add_segment(
-            timeline, p.pid, start, time
-        )
-
-    return finish_metrics(processes, metrics), timeline
-
-# ==========================================
-# 3. SHORTEST REMAINING TIME FIRST (SRTF)
-# PREEMPTIVE
-# ==========================================
+    return build_metrics(processes, completion, first_start), timeline
 
 def simulate_srtf(processes):
-
-    metrics = new_metrics(processes)
-    timeline = []
-
-    remaining = {
-        p.pid: p.burst for p in processes
-    }
-
-    completed = set()
     time = 0
-    n = len(processes)
+    remaining = {p.pid: p.burst for p in processes}
+    completion = {}
+    first_start = {}
+    timeline = []
+    total = len(processes)
+    completed_count = 0
 
-    while len(completed) < n:
-
-        ready = [
+    while completed_count < total:
+        available = [
             p for p in processes
-            if p.pid not in completed
-            and p.arrival <= time
-            and remaining[p.pid] > 0
+            if p.arrival <= time and remaining[p.pid] > 0
         ]
 
-        if not ready:
-
+        if not available:
             next_arrival = min(
-                p.arrival
-                for p in processes
-                if p.pid not in completed
+                p.arrival for p in processes if remaining[p.pid] > 0
             )
-            add_segment(
-                timeline, "IDLE", time, next_arrival
-            )
-
+            add_segment(timeline, "IDLE", time, next_arrival)
             time = next_arrival
             continue
 
         p = min(
-            ready,
-            key=lambda x: (
-                remaining[x.pid],
-                x.arrival,
-                x.order
-            )
+            available,
+            key=lambda x: (remaining[x.pid], x.arrival, x.order)
         )
 
-        if metrics[p.pid]["first_start"] is None:
-            metrics[p.pid]["first_start"] = time
+        if p.pid not in first_start:
+            first_start[p.pid] = time
 
         start = time
-
-        time += 1
         remaining[p.pid] -= 1
+        time += 1
+        add_segment(timeline, p.pid, start, time)
+
+        if remaining[p.pid] == 0:
+            completion[p.pid] = time
+            completed_count += 1
+
+    return build_metrics(processes, completion, first_start), timeline
+
+def simulate_round_robin(processes, quantum):
+    if quantum <= 0:
+        raise ValueError("Time quantum must be greater than zero.")
+
+    ordered = sorted(processes, key=lambda p: (p.arrival, p.order))
+    remaining = {p.pid: p.burst for p in processes}
+    completion = {}
+    first_start = {}
+    timeline = []
+    ready = deque()
+    time = 0
+    next_index = 0
+    completed_count = 0
+    total = len(processes)
+
+    while completed_count < total:
+        # Add all processes that have arrived by the current time.
+        while (next_index < total
+               and ordered[next_index].arrival <= time):
+            ready.append(ordered[next_index])
+            next_index += 1
+
+        if not ready:
+            if next_index < total:
+                next_arrival = ordered[next_index].arrival
+                add_segment(timeline, "IDLE", time, next_arrival)
+                time = next_arrival
+                continue
+            break
+
+        p = ready.popleft()
+
+        if p.pid not in first_start:
+            first_start[p.pid] = time
+
+        run_for = min(quantum, remaining[p.pid])
+        start = time
+        time += run_for
+        remaining[p.pid] -= run_for
+
+        # New arrivals during this time slice enter the queue before
+        # the running process is re-added to the back of the queue.
+        while (next_index < total
+               and ordered[next_index].arrival <= time):
+            ready.append(ordered[next_index])
+            next_index += 1
 
         add_segment(
-            timeline, p.pid, start, time
+            timeline, p.pid, start, time,
+            remaining=remaining[p.pid]
         )
 
         if remaining[p.pid] == 0:
-
-            metrics[p.pid]["CT"] = time
-
-            completed.add(p.pid)
-
-    return finish_metrics(processes, metrics), timeline
-
-# ==========================================
-# 4. ROUND ROBIN (RR)
-# PREEMPTIVE
-# ==========================================
-
-def simulate_round_robin(processes, quantum):
-
-    metrics = new_metrics(processes)
-    timeline = []
-
-    remaining = {
-        p.pid: p.burst for p in processes
-    }
-
-    ordered = sorted(
-        processes,
-        key=lambda p: (p.arrival, p.order)
-    )
-
-    ready_queue = deque()
-
-    time = 0
-    next_process = 0
-    completed = set()
-    n = len(processes)
-
-    while len(completed) < n:
-
-        if not ready_queue:
-
-            if (
-                next_process < n
-                and time < ordered[next_process].arrival
-            ):
-
-                next_arrival = ordered[next_process].arrival
-
-                add_segment(
-                    timeline, "IDLE", time, next_arrival
-                )
-
-                time = next_arrival
-
-            while (
-                next_process < n
-                and ordered[next_process].arrival <= time
-            ):
-
-                ready_queue.append(
-                    ordered[next_process].pid
-                )
-
-                next_process += 1
-
-            if not ready_queue:
-                continue
-
-        pid = ready_queue.popleft()
-
-        start = time
-
-        if metrics[pid]["first_start"] is None:
-            metrics[pid]["first_start"] = start
-
-        run_time = min(
-            quantum,
-            remaining[pid]
-        )
-
-        time += run_time
-
-        remaining[pid] -= run_time
-
-        # Record every Round Robin time slice
-        timeline.append(
-            Segment(
-                pid,
-                start,
-                time,
-                remaining[pid]
-            )
-        )
-
-        # Add newly arrived processes
-        while (
-            next_process < n
-            and ordered[next_process].arrival <= time
-        ):
-
-            ready_queue.append(
-                ordered[next_process].pid
-            )
-
-            next_process += 1
-
-        if remaining[pid] == 0:
-
-            metrics[pid]["CT"] = time
-
-            completed.add(pid)
-
+            completion[p.pid] = time
+            completed_count += 1
         else:
+            ready.append(p)
 
-            ready_queue.append(pid)
+    return build_metrics(processes, completion, first_start), timeline
 
-    return finish_metrics(processes, metrics), timeline
+# =====================================================
+# TKINTER GUI
+# =====================================================
 
-# ==========================================
-# GANTT CHART
-# ==========================================
+class CPUSchedulingApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("CPU Scheduling Simulator")
+        self.root.geometry("1180x780")
+        self.root.minsize(980, 650)
+        self.root.configure(bg="#0F172A")
 
-def print_gantt_chart(timeline):
+        self.processes = []
+        self.setup_styles()
+        self.create_header()
+        self.create_main_interface()
 
-    print("\nGantt Chart\n")
+    def setup_styles(self):
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure(
+            "TCombobox", padding=8, fieldbackground="#1E293B",
+            background="#1E293B", foreground="#F1F5F9",
+            bordercolor="#334155", arrowcolor="#CBD5E1",
+            font=("Segoe UI", 10)
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", "#1E293B")],
+            selectbackground=[("readonly", "#1E293B")],
+            selectforeground=[("readonly", "#F1F5F9")]
+        )
+        style.configure(
+            "TEntry", padding=8, fieldbackground="#1E293B",
+            foreground="#F1F5F9", bordercolor="#334155",
+            font=("Segoe UI", 10)
+        )
+        style.configure(
+            "Treeview", background="#111C30", foreground="#E2E8F0",
+            rowheight=32, fieldbackground="#111C30", borderwidth=0,
+            font=("Segoe UI", 10)
+        )
+        style.configure(
+            "Treeview.Heading", background="#1E293B", foreground="#94A3B8",
+            relief="flat", padding=(8, 9), font=("Segoe UI", 9, "bold")
+        )
+        style.map(
+            "Treeview", background=[("selected", "#29446B")],
+            foreground=[("selected", "#FFFFFF")]
+        )
+        style.configure(
+            "Primary.TButton", background="#3B82F6", foreground="#FFFFFF",
+            padding=(10, 9), borderwidth=0, font=("Segoe UI", 9, "bold")
+        )
+        style.map("Primary.TButton", background=[("active", "#2563EB")])
+        style.configure(
+            "Success.TButton", background="#256D58", foreground="#FFFFFF",
+            padding=(10, 8), borderwidth=0, font=("Segoe UI", 9, "bold")
+        )
+        style.map("Success.TButton", background=[("active", "#1F5A49")])
+        style.configure(
+            "Danger.TButton", background="#3A2630", foreground="#FCA5A5",
+            padding=(10, 8), borderwidth=0, font=("Segoe UI", 9, "bold")
+        )
+        style.map("Danger.TButton", background=[("active", "#512D38")])
+        style.configure(
+            "Soft.TButton", background="#263449", foreground="#CBD5E1",
+            padding=(10, 8), borderwidth=0, font=("Segoe UI", 9, "bold")
+        )
+        style.map("Soft.TButton", background=[("active", "#33445D")])
 
-    if not timeline:
-        print("No execution segments.")
-        return
+    def create_header(self):
+        header = tk.Frame(self.root, bg="#111C30", height=88)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        inner = tk.Frame(header, bg="#111C30")
+        inner.pack(fill="both", expand=True, padx=28, pady=15)
 
-    width = 6
+        tk.Label(
+            inner, text="CPU Scheduling Simulator",
+            font=("Segoe UI", 20, "bold"), fg="#F8FAFC", bg="#111C30"
+        ).pack(anchor="w")
+        
 
-    top = " " + ("-" * (width + 2)) * len(timeline)
+    def create_main_interface(self):
+        container = tk.Frame(self.root, bg="#0F172A")
+        container.pack(fill="both", expand=True, padx=22, pady=20)
 
-    middle = "|" + "|".join(
-        f" {s.pid:^{width}} "
-        for s in timeline
-    ) + "|"
+        left = tk.Frame(container, bg="#0F172A", width=350)
+        left.pack(side="left", fill="y", padx=(0, 18))
+        left.pack_propagate(False)
 
-    print(top)
-    print(middle)
-    print(top)
+        right = tk.Frame(container, bg="#0F172A")
+        right.pack(side="right", fill="both", expand=True)
 
-    boundaries = (
-        [timeline[0].start]
-        + [s.end for s in timeline]
-    )
+        # Place algorithm selection above the process information section.
+        self.create_algorithm_panel(left)
+        self.create_process_panel(left)
+        self.create_result_panel(right)
 
-    print("    ".join(str(t) for t in boundaries))
-
-    # Display Round Robin remaining burst time
-    if any(s.remaining is not None for s in timeline):
-
-        print("\nRound Robin Execution Details")
-
-        print(
-            f"{'Process':<12}"
-            f"{'Start':<10}"
-            f"{'End':<10}"
-            f"{'Remaining BT':<15}"
+    def create_card(self, parent):
+        return tk.Frame(
+            parent, bg="#111C30", highlightbackground="#263449",
+            highlightthickness=1, bd=0
         )
 
-        for s in timeline:
+    def section_title(self, parent, title):
+        tk.Label(
+            parent, text=title, font=("Segoe UI", 12, "bold"),
+            bg="#111C30", fg="#F1F5F9"
+        ).pack(anchor="w", padx=15, pady=(14, 10))
 
-            print(
-                f"{s.pid:<12}"
-                f"{s.start:<10}"
-                f"{s.end:<10}"
-                f"{s.remaining:<15}"
-            )
+    def create_process_panel(self, parent):
+        panel = self.create_card(parent)
+        panel.pack(fill="both", expand=True, pady=(0, 14))
+        self.section_title(panel, "Process Table")
 
-# ==========================================
-# PROCESS COMPUTATION TABLE
-# ==========================================
+        self.pid_entry = self.create_input(panel, "Process ID")
+        self.arrival_entry = self.create_input(panel, "Arrival Time")
+        self.burst_entry = self.create_input(panel, "Burst Time")
 
-def print_metrics_table(processes, metrics):
+        ttk.Button(
+            panel, text="+  Add Process", command=self.add_process,
+            style="Success.TButton", cursor="hand2"
+        ).pack(fill="x", padx=15, pady=(12, 8))
 
-    print("\nProcess Computation Table\n")
+        table_frame = tk.Frame(panel, bg="#111C30")
+        table_frame.pack(fill="both", expand=True, padx=15, pady=5)
+        self.process_table = ttk.Treeview(
+            table_frame, columns=("PID", "AT", "BT"),
+            show="headings", height=6
+        )
+        self.process_table.heading("PID", text="PROCESS")
+        self.process_table.heading("AT", text="ARRIVAL")
+        self.process_table.heading("BT", text="BURST")
+        self.process_table.column("PID", width=115, anchor="center")
+        self.process_table.column("AT", width=75, anchor="center")
+        self.process_table.column("BT", width=75, anchor="center")
+        self.process_table.tag_configure("even", background="#111C30")
+        self.process_table.tag_configure("odd", background="#162238")
+        self.process_table.pack(fill="both", expand=True)
 
-    print(
-        f"{'Process':<10}"
-        f"{'AT':>6}"
-        f"{'BT':>6}"
-        f"{'CT':>6}"
-        f"{'TAT':>7}"
-        f"{'WT':>7}"
-        f"{'RT':>7}"
-    )
+        self.process_count_label = tk.Label(
+            panel, text="0 processes added", bg="#111C30", fg="#94A3B8",
+            font=("Segoe UI", 9)
+        )
+        self.process_count_label.pack(anchor="w", padx=15, pady=(5, 10))
 
-    print("-" * 49)
+        buttons = tk.Frame(panel, bg="#111C30")
+        buttons.pack(fill="x", padx=15, pady=(0, 14))
+        ttk.Button(
+            buttons, text="Remove Selected", command=self.remove_process,
+            style="Danger.TButton", cursor="hand2"
+        ).pack(side="left", fill="x", expand=True, padx=(0, 5))
+        ttk.Button(
+            buttons, text="Clear All", command=self.reset_all,
+            style="Soft.TButton", cursor="hand2"
+        ).pack(side="left", fill="x", expand=True, padx=(5, 0))
 
-    for p in sorted(
-        processes,
-        key=lambda x: x.order
-    ):
+    def create_algorithm_panel(self, parent):
+        panel = self.create_card(parent)
+        panel.pack(fill="x")
+        self.section_title(panel, "Algorithm")
 
-        m = metrics[p.pid]
-
-        print(
-            f"{p.pid:<10}"
-            f"{p.arrival:>6}"
-            f"{p.burst:>6}"
-            f"{m['CT']:>6}"
-            f"{m['TAT']:>7}"
-            f"{m['WT']:>7}"
-            f"{m['RT']:>7}"
+        self.algorithm = tk.StringVar(value="FCFS")
+        algorithms = [
+            "FCFS", "SJF", "SRTF", "Round Robin",
+            "Compare All Algorithms"
+        ]
+        self.algorithm_menu = ttk.Combobox(
+            panel, textvariable=self.algorithm, values=algorithms,
+            state="readonly", font=("Segoe UI", 10)
+        )
+        self.algorithm_menu.pack(fill="x", padx=15, pady=(0, 10))
+        self.algorithm_menu.bind(
+            "<<ComboboxSelected>>", self.update_quantum_visibility
         )
 
-    count = len(processes)
+        self.quantum_frame = tk.Frame(panel, bg="#111C30")
+        tk.Label(
+            self.quantum_frame, text="Time Quantum", bg="#111C30",
+            fg="#94A3B8", font=("Segoe UI", 9)
+        ).pack(anchor="w", pady=(2, 5))
+        self.quantum_entry = ttk.Entry(self.quantum_frame)
+        self.quantum_entry.pack(fill="x", pady=(0, 8))
 
-    avg_tat = sum(
-        metrics[p.pid]["TAT"]
-        for p in processes
-    ) / count
+        ttk.Button(
+            panel, text="Run Simulation", command=self.run_simulation,
+            style="Primary.TButton", cursor="hand2"
+        ).pack(fill="x", padx=15, pady=(10, 15))
+        self.update_quantum_visibility()
 
-    avg_wt = sum(
-        metrics[p.pid]["WT"]
-        for p in processes
-    ) / count
+    def update_quantum_visibility(self, event=None):
+        if self.algorithm.get() in ("Round Robin", "Compare All Algorithms"):
+            self.quantum_frame.pack(fill="x", padx=15)
+        else:
+            self.quantum_frame.pack_forget()
 
-    avg_rt = sum(
-        metrics[p.pid]["RT"]
-        for p in processes
-    ) / count
+    def create_input(self, parent, label):
+        frame = tk.Frame(parent, bg="#111C30")
+        frame.pack(fill="x", padx=15, pady=4)
+        tk.Label(
+            frame, text=label, bg="#111C30", fg="#94A3B8",
+            font=("Segoe UI", 9)
+        ).pack(anchor="w")
+        entry = ttk.Entry(frame, font=("Segoe UI", 10))
+        entry.pack(fill="x", pady=(4, 0))
+        return entry
 
-    print("\nAverage Waiting Time    : {:.2f}".format(avg_wt))
-    print("Average Turnaround Time : {:.2f}".format(avg_tat))
-    print("Average Response Time   : {:.2f}".format(avg_rt))
+    def create_result_panel(self, parent):
+        panel = self.create_card(parent)
+        panel.pack(fill="both", expand=True)
 
-# ==========================================
-# RUN SELECTED ALGORITHM
-# ==========================================
+        top = tk.Frame(panel, bg="#111C30")
+        top.pack(fill="x", padx=16, pady=15)
+        tk.Label(
+            top, text="Simulation Results", font=("Segoe UI", 14, "bold"),
+            bg="#111C30", fg="#F1F5F9"
+        ).pack(side="left")
+        self.status_label = tk.Label(
+            top, text="Waiting for simulation", bg="#1E293B",
+            fg="#94A3B8", font=("Segoe UI", 9), padx=9, pady=5
+        )
+        self.status_label.pack(side="right")
 
-def run_algorithm(name, processes, quantum=None):
+        output_frame = tk.Frame(panel, bg="#111C30")
+        output_frame.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.output = tk.Text(
+            output_frame, font=("Consolas", 10), bg="#0B1220",
+            fg="#DCE5F2", insertbackground="#FFFFFF", relief="flat",
+            wrap="none", padx=14, pady=14, state="disabled"
+        )
+        scrollbar_y = ttk.Scrollbar(
+            output_frame, orient="vertical", command=self.output.yview
+        )
+        scrollbar_x = ttk.Scrollbar(
+            panel, orient="horizontal", command=self.output.xview
+        )
+        self.output.configure(
+            yscrollcommand=scrollbar_y.set, xscrollcommand=scrollbar_x.set
+        )
+        self.output.pack(side="left", fill="both", expand=True)
+        scrollbar_y.pack(side="right", fill="y")
+        scrollbar_x.pack(side="bottom", fill="x", padx=12)
 
-    print("\n" + "=" * 55)
-    print("CPU SCHEDULING -", name)
-
-    if name == "ROUND ROBIN":
-        print("Time Quantum:", quantum)
-
-    print("=" * 55)
-
-    if name == "FCFS":
-
-        metrics, timeline = simulate_fcfs(processes)
-
-    elif name == "SJF":
-
-        metrics, timeline = simulate_sjf(processes)
-
-    elif name == "SRTF":
-
-        metrics, timeline = simulate_srtf(processes)
-
-    else:
-
-        metrics, timeline = simulate_round_robin(
-            processes, quantum
+        self.write_output(
+            "CPU SCHEDULING SIMULATOR\n"
+            "----------------------------------------\n\n"
+            "Add your processes, choose an algorithm, and\n"
+            "select Run Simulation to view the results.\n\n"
+            "Your Gantt chart and performance metrics will\n"
+            "appear here."
         )
 
-    print_gantt_chart(timeline)
+    # -------------------------------------------------
+    # OUTPUT AND PROCESS MANAGEMENT
+    # -------------------------------------------------
 
-    print_metrics_table(
-        processes, metrics
-    )
+    def write_output(self, text):
+        self.output.configure(state="normal")
+        self.output.delete("1.0", tk.END)
+        self.output.insert(tk.END, text)
+        self.output.configure(state="disabled")
 
-    return metrics
+    def add_process(self):
+        pid = self.pid_entry.get().strip()
+        arrival_text = self.arrival_entry.get().strip()
+        burst_text = self.burst_entry.get().strip()
 
-# ==========================================
-# COMPARE ALL ALGORITHMS
-# ==========================================
-
-def compare_all(processes, quantum):
-
-    algorithms = [
-        ("FCFS", simulate_fcfs(processes)),
-        ("SJF", simulate_sjf(processes)),
-        ("SRTF", simulate_srtf(processes)),
-        (
-            "ROUND ROBIN",
-            simulate_round_robin(processes, quantum)
-        )
-    ]
-
-    print("\n" + "=" * 65)
-    print("COMPARISON OF CPU SCHEDULING ALGORITHMS")
-    print("=" * 65)
-
-    print(
-        f"{'Algorithm':<18}"
-        f"{'Avg TAT':>14}"
-        f"{'Avg WT':>14}"
-        f"{'Avg RT':>14}"
-    )
-
-    print("-" * 60)
-
-    for name, (metrics, timeline) in algorithms:
-
-        count = len(processes)
-
-        avg_tat = sum(
-            metrics[p.pid]["TAT"]
-            for p in processes
-        ) / count
-
-        avg_wt = sum(
-            metrics[p.pid]["WT"]
-            for p in processes
-        ) / count
-
-        avg_rt = sum(
-            metrics[p.pid]["RT"]
-            for p in processes
-        ) / count
-
-        print(
-            f"{name:<18}"
-            f"{avg_tat:>14.2f}"
-            f"{avg_wt:>14.2f}"
-            f"{avg_rt:>14.2f}"
-        )
-
-# ==========================================
-# ALGORITHM MENU
-# ==========================================
-
-def display_menu():
-
-    print("\n" + "=" * 50)
-    print("             CPU SCHEDULING SIMULATOR")
-    print("=" * 50)
-
-    print("\n1. FCFS")
-    print("2. SJF")
-    print("3. SRTF")
-    print("4. Round Robin")
-    print("5. Compare Algorithms")
-    print("6. Exit")
-
-# ==========================================
-# MAIN PROGRAM
-# ==========================================
-
-def main():
-
-    # STEP 1: Select algorithm first
-    display_menu()
-
-    choice = input("\nSelect Algorithm: ").strip()
-
-    if choice == "6":
-
-        print("\nThank you for using the CPU Scheduling Simulator!")
-        return
-
-    while choice not in ["1", "2", "3", "4", "5"]:
-
-        print("\nInvalid selection.")
-
-        choice = input("Select Algorithm: ").strip()
-
-        if choice == "6":
-            print("\nProgram terminated.")
+        if not pid:
+            messagebox.showerror("Invalid Input", "Please enter a Process ID.")
+            return
+        if any(p.pid == pid for p in self.processes):
+            messagebox.showerror("Duplicate ID", "Process ID already exists.")
             return
 
-    # STEP 2: Enter process information only once
-    processes = get_processes()
+        try:
+            arrival = int(arrival_text)
+            burst = int(burst_text)
+            if arrival < 0 or burst <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror(
+                "Invalid Input",
+                "Arrival Time must be zero or greater.\n"
+                "Burst Time must be greater than zero.\n"
+                "Both must be whole numbers."
+            )
+            return
 
-    # STEP 3: Run selected algorithms
-    while True:
+        process = Process(pid, arrival, burst, len(self.processes))
+        self.processes.append(process)
+        row_tag = "even" if len(self.processes) % 2 == 0 else "odd"
+        self.process_table.insert(
+            "", "end", values=(pid, arrival, burst), tags=(row_tag,)
+        )
 
+        self.pid_entry.delete(0, tk.END)
+        self.arrival_entry.delete(0, tk.END)
+        self.burst_entry.delete(0, tk.END)
+        self.pid_entry.focus()
+        self.status_label.config(text="Process added")
+        self.process_count_label.config(
+            text=f"{len(self.processes)} process(es) added"
+        )
+
+    def remove_process(self):
+        selected = self.process_table.selection()
+        if not selected:
+            messagebox.showwarning(
+                "No Selection", "Select a process to remove."
+            )
+            return
+
+        selected_ids = {
+            self.process_table.item(item)["values"][0]
+            for item in selected
+        }
+        self.processes = [
+            p for p in self.processes if p.pid not in selected_ids
+        ]
+        for item in selected:
+            self.process_table.delete(item)
+        for index, process in enumerate(self.processes):
+            process.order = index
+
+        self.status_label.config(text="Process removed")
+        self.process_count_label.config(
+            text=f"{len(self.processes)} process(es) remaining"
+        )
+
+    def reset_all(self):
+        if self.processes and not messagebox.askyesno(
+            "Reset Simulator",
+            "Are you sure you want to clear all processes?"
+        ):
+            return
+
+        self.processes.clear()
+        self.process_count_label.config(text="0 processes added")
+        for item in self.process_table.get_children():
+            self.process_table.delete(item)
+        self.pid_entry.delete(0, tk.END)
+        self.arrival_entry.delete(0, tk.END)
+        self.burst_entry.delete(0, tk.END)
+        self.quantum_entry.delete(0, tk.END)
+        self.write_output(
+            "Welcome to the CPU Scheduling Simulator!\n\n"
+            "All process information has been cleared."
+        )
+        self.status_label.config(text="Waiting for simulation")
+
+    # -------------------------------------------------
+    # SIMULATION CONTROL
+    # -------------------------------------------------
+
+    def run_simulation(self):
+        if not self.processes:
+            messagebox.showerror(
+                "Missing Processes", "Please add at least one process."
+            )
+            return
+
+        selected = self.algorithm.get()
         quantum = None
 
-        if choice in ["4", "5"]:
-            quantum = get_time_quantum()
-
-        if choice == "1":
-            run_algorithm("FCFS", processes)
-
-        elif choice == "2":
-            run_algorithm("SJF", processes)
-
-        elif choice == "3":
-            run_algorithm("SRTF", processes)
-
-        elif choice == "4":
-            run_algorithm(
-                "ROUND ROBIN",
-                processes,
-                quantum
-            )
-
-        elif choice == "5":
-
-            compare_all(
-                processes,
-                quantum
-            )
-
-        # STEP 4: Ask whether to reuse processes
-        print("\n" + "=" * 50)
-
-        answer = input(
-            "\nUse the same processes with another algorithm? (Y/N): "
-        ).strip().upper()
-
-        if answer == "N":
-
-            print(
-                "\nThank you for using the CPU Scheduling Simulator!"
-            )
-            break
-
-        elif answer == "Y":
-
-            # STEP 5: Return to algorithm selection
-            display_menu()
-
-            choice = input(
-                "\nSelect Another Algorithm: "
-            ).strip()
-
-            if choice == "6":
-
-                print(
-                    "\nThank you for using the CPU Scheduling Simulator!"
+        if selected in ("Round Robin", "Compare All Algorithms"):
+            try:
+                quantum = int(self.quantum_entry.get())
+                if quantum <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror(
+                    "Invalid Time Quantum",
+                    "Enter a whole number greater than zero."
                 )
-                break
+                return
 
-            while choice not in ["1", "2", "3", "4", "5"]:
+        try:
+            if selected == "FCFS":
+                self.show_algorithm("FCFS")
+            elif selected == "SJF":
+                self.show_algorithm("SJF")
+            elif selected == "SRTF":
+                self.show_algorithm("SRTF")
+            elif selected == "Round Robin":
+                self.show_algorithm("ROUND ROBIN", quantum)
+            else:
+                self.compare_algorithms(quantum)
+        except Exception as error:
+            messagebox.showerror(
+                "Simulation Error", f"An unexpected error occurred:\n{error}"
+            )
+            return
 
-                print("\nInvalid selection.")
+        self.status_label.config(text="Simulation completed")
 
-                choice = input(
-                    "Select Another Algorithm: "
-                ).strip()
+    def run_selected_algorithm(self, name, quantum=None):
+        # Use a separate list so the original process entries remain unchanged.
+        processes = [
+            Process(p.pid, p.arrival, p.burst, p.order)
+            for p in self.processes
+        ]
+        if name == "FCFS":
+            return simulate_fcfs(processes)
+        if name == "SJF":
+            return simulate_sjf(processes)
+        if name == "SRTF":
+            return simulate_srtf(processes)
+        return simulate_round_robin(processes, quantum)
 
-                if choice == "6":
-                    print("\nProgram terminated.")
-                    return
+    # -------------------------------------------------
+    # RESULTS DISPLAY
+    # -------------------------------------------------
 
-        else:
+    def show_gantt(self, result, timeline):
+        result.append("\nGANTT CHART / EXECUTION TIMELINE\n")
+        if not timeline:
+            result.append("(No execution segments)")
+            return
 
-            print("\nPlease enter Y or N.")
+        result.append("  " + "   ".join(
+            f"[ {segment.pid} ]" for segment in timeline
+        ))
+        boundaries = (
+            [timeline[0].start] + [segment.end for segment in timeline]
+        )
+        result.append("  " + "       ".join(str(t) for t in boundaries))
 
-# ==========================================
-# PROGRAM EXECUTION
-# ==========================================
+    def append_metrics(self, result, metrics):
+        result.append("\nPROCESS COMPUTATION TABLE\n")
+        result.append(
+            f"{'Process':<12}{'AT':>6}{'BT':>6}{'CT':>6}"
+            f"{'TAT':>7}{'WT':>7}{'RT':>7}"
+        )
+        result.append("-" * 57)
+
+        for p in self.processes:
+            m = metrics[p.pid]
+            result.append(
+                f"{p.pid:<12}{p.arrival:>6}{p.burst:>6}"
+                f"{m['CT']:>6}{m['TAT']:>7}{m['WT']:>7}{m['RT']:>7}"
+            )
+
+        count = len(self.processes)
+        averages = {
+            key: sum(metrics[p.pid][key] for p in self.processes) / count
+            for key in ("TAT", "WT", "RT")
+        }
+        result.append("-" * 57)
+        result.append(
+            f"\nAverage Turnaround Time : {averages['TAT']:.2f}"
+        )
+        result.append(f"Average Waiting Time    : {averages['WT']:.2f}")
+        result.append(f"Average Response Time   : {averages['RT']:.2f}")
+
+    def show_algorithm(self, name, quantum=None):
+        metrics, timeline = self.run_selected_algorithm(name, quantum)
+        result = [
+            "=" * 65,
+            "CPU SCHEDULING SIMULATOR",
+            f"ALGORITHM: {name}"
+        ]
+        if quantum is not None:
+            result.append(f"TIME QUANTUM: {quantum}")
+        result.append("=" * 65)
+        self.show_gantt(result, timeline)
+
+        if name == "ROUND ROBIN":
+            result.append("\nROUND ROBIN EXECUTION DETAILS\n")
+            result.append(
+                f"{'Process':<12}{'Start':<10}{'End':<10}"
+                f"{'Remaining BT':<15}"
+            )
+            for segment in timeline:
+                if segment.pid == "IDLE":
+                    remaining = "-"
+                else:
+                    remaining = (
+                        segment.remaining
+                        if segment.remaining is not None else "-"
+                    )
+                result.append(
+                    f"{segment.pid:<12}{segment.start:<10}"
+                    f"{segment.end:<10}{remaining:<15}"
+                )
+
+        self.append_metrics(result, metrics)
+        self.write_output("\n".join(result))
+
+    def compare_algorithms(self, quantum):
+        algorithms = [
+            ("FCFS", self.run_selected_algorithm("FCFS")),
+            ("SJF", self.run_selected_algorithm("SJF")),
+            ("SRTF", self.run_selected_algorithm("SRTF")),
+            ("ROUND ROBIN", self.run_selected_algorithm("ROUND ROBIN", quantum))
+        ]
+
+        result = [
+            "=" * 75,
+            "COMPARISON OF ALL CPU SCHEDULING ALGORITHMS",
+            f"ROUND ROBIN TIME QUANTUM: {quantum}",
+            "=" * 75,
+            f"\n{'Algorithm':<18}{'Avg TAT':>14}{'Avg WT':>14}{'Avg RT':>14}",
+            "-" * 60
+        ]
+        count = len(self.processes)
+
+        for name, (metrics, _) in algorithms:
+            avg_tat = sum(metrics[p.pid]["TAT"] for p in self.processes) / count
+            avg_wt = sum(metrics[p.pid]["WT"] for p in self.processes) / count
+            avg_rt = sum(metrics[p.pid]["RT"] for p in self.processes) / count
+            result.append(
+                f"{name:<18}{avg_tat:>14.2f}{avg_wt:>14.2f}{avg_rt:>14.2f}"
+            )
+
+        result.extend([
+            "\n",
+            "=" * 75,
+            "DETAILED SCHEDULING RESULTS",
+            "=" * 75
+        ])
+
+        for name, (metrics, timeline) in algorithms:
+            result.append(f"\n\nALGORITHM: {name}")
+            if name == "ROUND ROBIN":
+                result.append(f"Time Quantum: {quantum}")
+            self.show_gantt(result, timeline)
+
+            if name == "ROUND ROBIN":
+                result.append("\nROUND ROBIN EXECUTION DETAILS\n")
+                result.append(
+                    f"{'Process':<12}{'Start':<10}{'End':<10}"
+                    f"{'Remaining BT':<15}"
+                )
+                for segment in timeline:
+                    remaining = (
+                        segment.remaining
+                        if segment.remaining is not None else "-"
+                    )
+                    result.append(
+                        f"{segment.pid:<12}{segment.start:<10}"
+                        f"{segment.end:<10}{remaining:<15}"
+                    )
+
+            self.append_metrics(result, metrics)
+
+        self.write_output("\n".join(result))
+
+
+# =====================================================
+# PROGRAM ENTRY POINT
+# =====================================================
 
 if __name__ == "__main__":
-
     try:
-        main()
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware() 
+        except Exception:
+            pass
 
-    except (KeyboardInterrupt, EOFError):
-        print("\n\nProgram ended.")
+    root = tk.Tk()
+    app = CPUSchedulingApp(root)
+    root.mainloop()
