@@ -282,7 +282,10 @@ class CPUSchedulingApp:
             inner, text="CPU Scheduling Simulator",
             font=("Segoe UI", 20, "bold"), fg="#F8FAFC", bg="#111C30"
         ).pack(anchor="w")
-        
+        tk.Label(
+            inner, text="PT 101  |  FCFS  ·  SJF  ·  SRTF  ·  ROUND ROBIN",
+            font=("Segoe UI", 9), fg="#94A3B8", bg="#111C30"
+        ).pack(anchor="w", pady=(3, 0))
 
     def create_main_interface(self):
         container = tk.Frame(self.root, bg="#0F172A")
@@ -330,7 +333,7 @@ class CPUSchedulingApp:
         table_frame.pack(fill="both", expand=True, padx=15, pady=5)
         self.process_table = ttk.Treeview(
             table_frame, columns=("PID", "AT", "BT"),
-            show="headings", height=6
+            show="headings", height=8
         )
         self.process_table.heading("PID", text="PROCESS")
         self.process_table.heading("AT", text="ARRIVAL")
@@ -340,7 +343,12 @@ class CPUSchedulingApp:
         self.process_table.column("BT", width=75, anchor="center")
         self.process_table.tag_configure("even", background="#111C30")
         self.process_table.tag_configure("odd", background="#162238")
-        self.process_table.pack(fill="both", expand=True)
+        process_scrollbar = ttk.Scrollbar(
+            table_frame, orient="vertical", command=self.process_table.yview
+        )
+        self.process_table.configure(yscrollcommand=process_scrollbar.set)
+        self.process_table.pack(side="left", fill="both", expand=True)
+        process_scrollbar.pack(side="right", fill="y")
 
         self.process_count_label = tk.Label(
             panel, text="0 processes added", bg="#111C30", fg="#94A3B8",
@@ -472,8 +480,15 @@ class CPUSchedulingApp:
         if not pid:
             messagebox.showerror("Invalid Input", "Please enter a Process ID.")
             return
-        if any(p.pid == pid for p in self.processes):
-            messagebox.showerror("Duplicate ID", "Process ID already exists.")
+        # Only IDs belonging to currently active rows are reserved.
+        # Comparing without case sensitivity prevents P1 and p1 being
+        # treated as two different processes.
+        if any(p.pid.casefold() == pid.casefold() for p in self.processes):
+            messagebox.showerror(
+                "Duplicate ID",
+                "That Process ID is already in the table.\n"
+                "Remove the existing process before reusing its ID."
+            )
             return
 
         try:
@@ -492,10 +507,7 @@ class CPUSchedulingApp:
 
         process = Process(pid, arrival, burst, len(self.processes))
         self.processes.append(process)
-        row_tag = "even" if len(self.processes) % 2 == 0 else "odd"
-        self.process_table.insert(
-            "", "end", values=(pid, arrival, burst), tags=(row_tag,)
-        )
+        self.refresh_process_table()
 
         self.pid_entry.delete(0, tk.END)
         self.arrival_entry.delete(0, tk.END)
@@ -504,6 +516,25 @@ class CPUSchedulingApp:
         self.status_label.config(text="Process added")
         self.process_count_label.config(
             text=f"{len(self.processes)} process(es) added"
+        )
+
+    def refresh_process_table(self):
+        """Rebuild the visible table from the active process list."""
+        for item in self.process_table.get_children():
+            self.process_table.delete(item)
+
+        for index, process in enumerate(self.processes):
+            process.order = index
+            row_tag = "even" if index % 2 == 0 else "odd"
+            self.process_table.insert(
+                "", "end",
+                values=(process.pid, process.arrival, process.burst),
+                tags=(row_tag,)
+            )
+
+        count = len(self.processes)
+        self.process_count_label.config(
+            text=f"{count} process(es) added"
         )
 
     def remove_process(self):
@@ -515,21 +546,18 @@ class CPUSchedulingApp:
             return
 
         selected_ids = {
-            self.process_table.item(item)["values"][0]
+            str(self.process_table.item(item, "values")[0]).casefold()
             for item in selected
         }
-        self.processes = [
-            p for p in self.processes if p.pid not in selected_ids
-        ]
-        for item in selected:
-            self.process_table.delete(item)
-        for index, process in enumerate(self.processes):
-            process.order = index
 
+        # Remove selected processes from the source list first, then rebuild
+        # the table. Once removed, their IDs can immediately be reused.
+        self.processes = [
+            process for process in self.processes
+            if process.pid.casefold() not in selected_ids
+        ]
+        self.refresh_process_table()
         self.status_label.config(text="Process removed")
-        self.process_count_label.config(
-            text=f"{len(self.processes)} process(es) remaining"
-        )
 
     def reset_all(self):
         if self.processes and not messagebox.askyesno(
@@ -539,9 +567,7 @@ class CPUSchedulingApp:
             return
 
         self.processes.clear()
-        self.process_count_label.config(text="0 processes added")
-        for item in self.process_table.get_children():
-            self.process_table.delete(item)
+        self.refresh_process_table()
         self.pid_entry.delete(0, tk.END)
         self.arrival_entry.delete(0, tk.END)
         self.burst_entry.delete(0, tk.END)
@@ -749,17 +775,18 @@ class CPUSchedulingApp:
 
         self.write_output("\n".join(result))
 
-
 # =====================================================
 # PROGRAM ENTRY POINT
 # =====================================================
 
 if __name__ == "__main__":
+    # Ask Windows to render the application at the display's native DPI.
+    # This helps prevent blurry or pixelated Tkinter text and widgets.
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # Per-monitor DPI aware
     except Exception:
         try:
-            ctypes.windll.user32.SetProcessDPIAware() 
+            ctypes.windll.user32.SetProcessDPIAware()  # Fallback for older Windows
         except Exception:
             pass
 
